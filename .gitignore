@@ -1,0 +1,25 @@
+# Cau hinh rieng va thong tin nhay cam
+.env
+.env.*
+!.env.example
+*.local.php
+*.secret.php
+
+# Thu muc phu thuoc
+/vendor/
+/node_modules/
+
+# File tam va log
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+
+# Cau hinh IDE
+.vscode/
+.idea/
+
+# File sao luu
+*.bak
+*.backup
+*.zip
