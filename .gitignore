@@ -1,25 +1,44 @@
-# Cau hinh rieng va thong tin nhay cam
+# Bao ve ket noi MySQL
+/cau_hinh/ket_noi_csdl.php
+
+# File cau hinh nhay cam
 .env
 .env.*
 !.env.example
 *.local.php
 *.secret.php
 
-# Thu muc phu thuoc
-/vendor/
-/node_modules/
-
-# File tam va log
-*.log
-*.tmp
-.DS_Store
-Thumbs.db
-
-# Cau hinh IDE
-.vscode/
-.idea/
-
-# File sao luu
+# Du lieu va ban sao luu
+*.sql
+*.sql.gz
 *.bak
 *.backup
 *.zip
+
+# Thu muc khong dua len GitHub
+/vendor/
+/node_modules/
+/backup/
+/backups/
+/tmp/
+/temp/
+/uploads/private/
+
+# File tam
+*.log
+
+# File sao luu gitignore
+.gitignore.local-backup
+
+# Khong dua avatar nguoi dung len GitHub
+/admin/uploads/avatars/*
+!/admin/uploads/avatars/.htaccess
+
+/giao_vien/uploads/avatars/*
+!/giao_vien/uploads/avatars/.htaccess
+
+/hoc_sinh/uploads/avatars/*
+!/hoc_sinh/uploads/avatars/.htaccess
+
+# Khong dua file sao luu gitignore len GitHub
+.gitignore.local-backup

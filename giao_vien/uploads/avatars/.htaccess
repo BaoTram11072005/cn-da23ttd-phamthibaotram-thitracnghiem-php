@@ -1,0 +1,6 @@
+# Chặn thực thi PHP và mọi script trong thư mục upload ảnh đại diện
+Options -Indexes -ExecCGI
+AddHandler cgi-script .php .php3 .php4 .php5 .phtml .pl .py .jsp .asp .sh .cgi
+RemoveHandler .php .phtml
+RemoveType .php .phtml
+php_flag engine off

@@ -1,0 +1,13 @@
+# Bao mat cap do webserver cho du an thi_trac_nghiem
+# (Apache 2.4, AllowOverride All da bat cho D:/xampp/htdocs)
+
+Options -Indexes
+
+<IfModule mod_php.c>
+    php_flag display_errors off
+    php_flag log_errors on
+</IfModule>
+
+<FilesMatch "^(kiem_tra|tao_mat_khau).*\.php$">
+    Require all denied
+</FilesMatch>
