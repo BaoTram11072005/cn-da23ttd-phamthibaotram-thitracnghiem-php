@@ -186,7 +186,7 @@ a {
 .hero-photo {
     position: absolute;
     inset: 0 0 0 34%;
-    background-image: url("../hinh_anh/hoc_sinh.jpg");
+    background-image: url("../hinh_anh/Hình ảnh giáo viên/hoc_sinh.jpg");
     background-position: center 27%;
     background-size: cover;
 }
@@ -682,7 +682,7 @@ a {
     padding: 17px;
     border-radius: 8px;
     background-color: #7aaddb;
-    background-image: url("../hinh_anh/truong-thpt.jpg");
+    background-image: url("../hinh_anh/Hình ảnh giáo viên/truong-thpt.jpg");
     background-position: center 54%;
     background-size: cover;
     color: #fff;

@@ -216,17 +216,17 @@ try {
                 <article class="grade-card grade-10">
                     <div class="grade-copy"><h2>KHỐI 10</h2><p>Các môn học và kỳ thi dành cho học sinh lớp 10.</p><a href="chi_tiet_khoi.php?khoi=10" class="btn btn-outline-primary btn-sm">Xem chi tiết <i class="bi bi-arrow-right"></i></a></div>
                     <span class="grade-number" aria-hidden="true">10</span>
-                    <img src="tai_nguyen/hinh_anh/khoi10.jpg" alt="" loading="lazy">
+                    <img src="tai_nguyen/hinh_anh/Hình ảnh giáo viên/khoi10.jpg" alt="" loading="lazy">
                 </article>
                 <article class="grade-card grade-11">
                     <div class="grade-copy"><h2>KHỐI 11</h2><p>Các môn học và kỳ thi dành cho học sinh lớp 11.</p><a href="chi_tiet_khoi.php?khoi=11" class="btn btn-outline-primary btn-sm">Xem chi tiết <i class="bi bi-arrow-right"></i></a></div>
                     <span class="grade-number" aria-hidden="true">11</span>
-                    <img src="tai_nguyen/hinh_anh/khoi11.jpg" alt="" loading="lazy">
+                    <img src="tai_nguyen/hinh_anh/Hình ảnh giáo viên/khoi11.jpg" alt="" loading="lazy">
                 </article>
                 <article class="grade-card grade-12">
                     <div class="grade-copy"><h2>KHỐI 12</h2><p>Các môn học và kỳ thi dành cho học sinh lớp 12.</p><a href="chi_tiet_khoi.php?khoi=12" class="btn btn-outline-primary btn-sm">Xem chi tiết <i class="bi bi-arrow-right"></i></a></div>
                     <span class="grade-number" aria-hidden="true">12</span>
-                    <img src="tai_nguyen/hinh_anh/khoi12.jpg" alt="" loading="lazy">
+                    <img src="tai_nguyen/hinh_anh/Hình ảnh giáo viên/khoi12.jpg" alt="" loading="lazy">
                 </article>
             </section>
 
