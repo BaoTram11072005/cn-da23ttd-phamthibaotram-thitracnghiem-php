@@ -300,11 +300,12 @@ $ten_viet_tat = function_exists("mb_substr")
                             <th scope="col">Câu đúng</th>
                             <th scope="col">Điểm / 10</th>
                             <th scope="col">Trạng thái</th>
+                            <th scope="col">Thao tác</th>
                         </tr>
                     </thead>
                     <tbody>
                         <?php if (!$ket_qua_thi): ?>
-                            <tr><td colspan="6" class="empty-state"><i class="bi bi-bar-chart-line" aria-hidden="true"></i>Chưa có kết quả được chấm cho bộ lọc này.</td></tr>
+                            <tr><td colspan="7" class="empty-state"><i class="bi bi-bar-chart-line" aria-hidden="true"></i>Chưa có kết quả được chấm cho bộ lọc này.</td></tr>
                         <?php else: ?>
                             <?php foreach ($ket_qua_thi as $ket_qua): ?>
                                 <tr>
@@ -314,6 +315,11 @@ $ten_viet_tat = function_exists("mb_substr")
                                     <td><?= (int) $ket_qua["so_cau_dung"] ?> / <?= (int) $ket_qua["tong_cau_hoi"] ?></td>
                                     <td><span class="status-badge"><?= $escape(number_format((float) $ket_qua["diem"], 2, ".", "")) ?></span></td>
                                     <td><span class="status-badge">Đã chấm</span></td>
+                                    <td>
+                                        <a class="btn btn-sm btn-outline-primary text-nowrap" href="xem_lai_bai_thi.php?bai_lam_id=<?= (int) $ket_qua["id"] ?>">
+                                            <i class="bi bi-eye me-1" aria-hidden="true"></i>Xem lại
+                                        </a>
+                                    </td>
                                 </tr>
                             <?php endforeach; ?>
                         <?php endif; ?>
