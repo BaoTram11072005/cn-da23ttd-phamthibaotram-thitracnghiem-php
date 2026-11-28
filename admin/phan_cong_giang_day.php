@@ -385,8 +385,12 @@ try {
     }
 
     if ($tu_khoa !== "") {
-        $sql .= " AND (u.ho_ten LIKE :tk OR l.ten_lop LIKE :tk OR m.ten_mon LIKE :tk OR m.ma_mon LIKE :tk)";
-        $params["tk"] = "%" . $tu_khoa . "%";
+        $sql .= " AND (u.ho_ten LIKE :tk1 OR l.ten_lop LIKE :tk2 OR m.ten_mon LIKE :tk3 OR m.ma_mon LIKE :tk4)";
+        $gia_tri_tu_khoa = "%" . $tu_khoa . "%";
+        $params["tk1"] = $gia_tri_tu_khoa;
+        $params["tk2"] = $gia_tri_tu_khoa;
+        $params["tk3"] = $gia_tri_tu_khoa;
+        $params["tk4"] = $gia_tri_tu_khoa;
     }
 
     $sql .= " ORDER BY CAST(l.khoi_lop AS UNSIGNED) ASC, l.ten_lop ASC, m.ten_mon ASC";

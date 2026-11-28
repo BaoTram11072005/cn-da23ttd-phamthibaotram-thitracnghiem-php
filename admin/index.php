@@ -464,6 +464,9 @@ $nhan_trang_thai_bai_lam = static function (?string $trang_thai): array {
                 <a class="admin-nav-link" href="quan_ly_mon_hoc.php">
                     <i class="bi bi-book-half" aria-hidden="true"></i>Môn học
                 </a>
+                <a class="admin-nav-link" href="phan_cong_giang_day.php">
+                    <i class="bi bi-person-lines-fill" aria-hidden="true"></i>Phân công
+                </a>
                 <a class="admin-nav-link" href="quan_ly_ky_thi.php">
                     <i class="bi bi-journal-check" aria-hidden="true"></i>Kỳ thi
                 </a>

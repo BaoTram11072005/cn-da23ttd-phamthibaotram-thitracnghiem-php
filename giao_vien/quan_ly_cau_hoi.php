@@ -45,11 +45,17 @@ $mon_hoc_loc = isset($_GET["mon_hoc_id"]) && is_string($_GET["mon_hoc_id"])
     ? filter_var($_GET["mon_hoc_id"], FILTER_VALIDATE_INT, ["options" => ["min_range" => 1]])
     : null;
 $mon_hoc_loc = $mon_hoc_loc === false ? null : $mon_hoc_loc;
+$khoi_lop_loc = isset($_GET["khoi_lop"]) && is_string($_GET["khoi_lop"])
+    && in_array($_GET["khoi_lop"], ["10", "11", "12", "chua_phan_loai"], true)
+    ? $_GET["khoi_lop"]
+    : null;
 $id_sua = isset($_GET["sua"]) && is_string($_GET["sua"])
     ? filter_var($_GET["sua"], FILTER_VALIDATE_INT, ["options" => ["min_range" => 1]])
     : null;
 $id_sua = $id_sua === false ? null : $id_sua;
 $id_giao_vien = (int) $_SESSION["user_id"];
+$cac_mon_khoi_duoc_phan_cong = [];
+$khoi_lop_theo_mon = [];
 
 try {
     $stmt = $conn->prepare(
@@ -68,6 +74,31 @@ try {
         session_destroy();
         header("Location: ../dang_nhap.php");
         exit;
+    }
+
+    $stmt = $conn->prepare(
+        "SELECT DISTINCT
+                m.id AS mon_hoc_id,
+                m.ten_mon,
+                l.khoi_lop
+         FROM phan_cong_giang_day AS pc
+         INNER JOIN lop_hoc AS l ON l.id = pc.lop_hoc_id
+         INNER JOIN mon_hoc AS m ON m.id = pc.mon_hoc_id
+         WHERE pc.giao_vien_id = :giao_vien_id
+           AND l.khoi_lop IS NOT NULL
+         ORDER BY CAST(l.khoi_lop AS UNSIGNED), m.ten_mon"
+    );
+    $stmt->execute(["giao_vien_id" => $id_giao_vien]);
+    $cac_mon_khoi_duoc_phan_cong = $stmt->fetchAll();
+    foreach ($cac_mon_khoi_duoc_phan_cong as $mon_khoi) {
+        $mon_hoc_id = (int) $mon_khoi["mon_hoc_id"];
+        if (!isset($khoi_lop_theo_mon[$mon_hoc_id])) {
+            $khoi_lop_theo_mon[$mon_hoc_id] = [
+                "ten_mon" => (string) $mon_khoi["ten_mon"],
+                "khoi_lop" => []
+            ];
+        }
+        $khoi_lop_theo_mon[$mon_hoc_id]["khoi_lop"][] = (string) $mon_khoi["khoi_lop"];
     }
 
     $stmt = $conn->prepare(
@@ -152,6 +183,11 @@ try {
                 $mon_id = is_string($mon_id_raw)
                     ? filter_var($mon_id_raw, FILTER_VALIDATE_INT, ["options" => ["min_range" => 1]])
                     : false;
+                $khoi_lop_raw = $_POST["khoi_lop"] ?? "";
+                $khoi_lop = is_string($khoi_lop_raw)
+                    && in_array($khoi_lop_raw, ["10", "11", "12"], true)
+                    ? $khoi_lop_raw
+                    : false;
                 $noi_dung = isset($_POST["noi_dung"]) && is_string($_POST["noi_dung"])
                     ? trim($_POST["noi_dung"])
                     : "";
@@ -169,6 +205,7 @@ try {
                 $du_lieu_form = [
                     "id" => $question_id === false ? null : $question_id,
                     "mon_hoc_id" => $mon_id === false ? "" : (string) $mon_id,
+                    "khoi_lop" => $khoi_lop === false ? "" : $khoi_lop,
                     "noi_dung" => $noi_dung,
                     "dap_an_a" => $dap_an["a"],
                     "dap_an_b" => $dap_an["b"],
@@ -203,6 +240,8 @@ try {
                     && ($mon_id === false || !isset($mon_hoc_duoc_giao[(int) $mon_id]))
                 ) {
                     $loi = "Vui lòng chọn môn học được phân công cho bạn.";
+                } elseif ($loi === "" && $khoi_lop === false) {
+                    $loi = "Vui lòng chọn khối lớp hợp lệ.";
                 } elseif ($loi === "" && $noi_dung === "") {
                     $loi = "Vui lòng nhập nội dung câu hỏi.";
                 } elseif (
@@ -231,12 +270,50 @@ try {
                     $loi = "Mức độ câu hỏi không hợp lệ.";
                 }
 
+                if ($loi === "" && $hanh_dong === "them") {
+                    $stmt = $conn->prepare(
+                        "SELECT 1
+                         FROM phan_cong_giang_day AS pc
+                         INNER JOIN lop_hoc AS l ON l.id = pc.lop_hoc_id
+                         WHERE pc.giao_vien_id = :giao_vien_id
+                           AND pc.mon_hoc_id = :mon_hoc_id
+                           AND l.khoi_lop = :khoi_lop
+                         LIMIT 1"
+                    );
+                    $stmt->execute([
+                        "giao_vien_id" => $id_giao_vien,
+                        "mon_hoc_id" => $mon_id,
+                        "khoi_lop" => $khoi_lop
+                    ]);
+                    if (!$stmt->fetchColumn()) {
+                        $loi = "Bạn chưa được phân công dạy môn học ở khối lớp đã chọn.";
+                    }
+                } elseif ($loi === "" && $hanh_dong === "sua") {
+                    $stmt = $conn->prepare(
+                        "SELECT 1
+                         FROM phan_cong_giang_day AS pc
+                         INNER JOIN lop_hoc AS l ON l.id = pc.lop_hoc_id
+                         WHERE pc.giao_vien_id = :giao_vien_id_sua
+                           AND pc.mon_hoc_id = :mon_hoc_id_sua
+                           AND l.khoi_lop = :khoi_lop_sua
+                         LIMIT 1"
+                    );
+                    $stmt->execute([
+                        "giao_vien_id_sua" => $id_giao_vien,
+                        "mon_hoc_id_sua" => $mon_id,
+                        "khoi_lop_sua" => $khoi_lop
+                    ]);
+                    if (!$stmt->fetchColumn()) {
+                        $loi = "Bạn chưa được phân công dạy môn học ở khối lớp đã chọn.";
+                    }
+                }
+
                 if ($loi === "") {
                     if ($hanh_dong === "them") {
                         $stmt = $conn->prepare(
                             "INSERT INTO cau_hoi
-                                (mon_hoc_id, giao_vien_id, noi_dung, dap_an_a, dap_an_b, dap_an_c, dap_an_d, dap_an_dung, muc_do)
-                             SELECT :mon_hoc_id, u.id, :noi_dung, :dap_an_a, :dap_an_b, :dap_an_c, :dap_an_d, :dap_an_dung, :muc_do
+                                (mon_hoc_id, khoi_lop, giao_vien_id, noi_dung, dap_an_a, dap_an_b, dap_an_c, dap_an_d, dap_an_dung, muc_do)
+                             SELECT :mon_hoc_id, :khoi_lop_gan, u.id, :noi_dung, :dap_an_a, :dap_an_b, :dap_an_c, :dap_an_d, :dap_an_dung, :muc_do
                              FROM nguoi_dung AS u
                              WHERE u.id = :giao_vien_id
                                AND u.vai_tro = 'giaovien'
@@ -244,10 +321,19 @@ try {
                                AND EXISTS (
                                    SELECT 1 FROM giao_vien_mon_hoc AS gm
                                    WHERE gm.giao_vien_id = u.id AND gm.mon_hoc_id = :mon_hoc_kiem_tra
+                               )
+                               AND EXISTS (
+                                   SELECT 1
+                                   FROM phan_cong_giang_day AS pc
+                                   INNER JOIN lop_hoc AS l ON l.id = pc.lop_hoc_id
+                                   WHERE pc.giao_vien_id = :giao_vien_phan_cong
+                                     AND pc.mon_hoc_id = :mon_hoc_phan_cong
+                                     AND l.khoi_lop = :khoi_lop_phan_cong
                                )"
                         );
                         $stmt->execute([
                             "mon_hoc_id" => $mon_id,
+                            "khoi_lop_gan" => $khoi_lop,
                             "noi_dung" => $noi_dung,
                             "dap_an_a" => $dap_an["a"],
                             "dap_an_b" => $dap_an["b"],
@@ -256,7 +342,10 @@ try {
                             "dap_an_dung" => $dap_an_dung,
                             "muc_do" => $muc_do,
                             "giao_vien_id" => $id_giao_vien,
-                            "mon_hoc_kiem_tra" => $mon_id
+                            "mon_hoc_kiem_tra" => $mon_id,
+                            "giao_vien_phan_cong" => $id_giao_vien,
+                            "mon_hoc_phan_cong" => $mon_id,
+                            "khoi_lop_phan_cong" => $khoi_lop
                         ]);
 
                         if ($stmt->rowCount() === 1) {
@@ -276,6 +365,7 @@ try {
                                 AND u.vai_tro = 'giaovien'
                                 AND u.trang_thai_duyet = 'da_duyet'
                              SET q.mon_hoc_id = :mon_hoc_id,
+                                 q.khoi_lop = :khoi_lop_cap_nhat,
                                  q.noi_dung = :noi_dung,
                                  q.dap_an_a = :dap_an_a,
                                  q.dap_an_b = :dap_an_b,
@@ -289,11 +379,20 @@ try {
                                    SELECT 1 FROM giao_vien_mon_hoc AS gm_moi
                                    WHERE gm_moi.giao_vien_id = q.giao_vien_id
                                      AND gm_moi.mon_hoc_id = :mon_hoc_moi
+                               )
+                               AND EXISTS (
+                                   SELECT 1
+                                   FROM phan_cong_giang_day AS pc_moi
+                                   INNER JOIN lop_hoc AS l_moi ON l_moi.id = pc_moi.lop_hoc_id
+                                   WHERE pc_moi.giao_vien_id = :giao_vien_phan_cong_sua
+                                     AND pc_moi.mon_hoc_id = :mon_hoc_phan_cong_sua
+                                     AND l_moi.khoi_lop = :khoi_lop_phan_cong_sua
                                )"
                         );
                         $stmt->execute([
                             "mon_hoc_kiem_tra" => $cau_hoi_so_huu["mon_hoc_id"],
                             "mon_hoc_id" => $mon_id,
+                            "khoi_lop_cap_nhat" => $khoi_lop,
                             "noi_dung" => $noi_dung,
                             "dap_an_a" => $dap_an["a"],
                             "dap_an_b" => $dap_an["b"],
@@ -303,7 +402,10 @@ try {
                             "muc_do" => $muc_do,
                             "cau_hoi_id" => $question_id,
                             "giao_vien_id" => $id_giao_vien,
-                            "mon_hoc_moi" => $mon_id
+                            "mon_hoc_moi" => $mon_id,
+                            "giao_vien_phan_cong_sua" => $id_giao_vien,
+                            "mon_hoc_phan_cong_sua" => $mon_id,
+                            "khoi_lop_phan_cong_sua" => $khoi_lop
                         ]);
 
                         $stmt = $conn->prepare(
@@ -311,17 +413,24 @@ try {
                              FROM cau_hoi AS q
                              WHERE q.id = :cau_hoi_id
                                AND q.giao_vien_id = :giao_vien_id
+                               AND q.mon_hoc_id = :mon_hoc_id_xac_nhan
+                               AND q.khoi_lop = :khoi_lop_xac_nhan
                                AND EXISTS (
                                    SELECT 1
-                                   FROM giao_vien_mon_hoc AS gm
-                                   WHERE gm.giao_vien_id = q.giao_vien_id
-                                     AND gm.mon_hoc_id = q.mon_hoc_id
+                                   FROM phan_cong_giang_day AS pc_xac_nhan
+                                   INNER JOIN lop_hoc AS l_xac_nhan
+                                       ON l_xac_nhan.id = pc_xac_nhan.lop_hoc_id
+                                   WHERE pc_xac_nhan.giao_vien_id = q.giao_vien_id
+                                     AND pc_xac_nhan.mon_hoc_id = q.mon_hoc_id
+                                     AND l_xac_nhan.khoi_lop = q.khoi_lop
                                )
                              LIMIT 1"
                         );
                         $stmt->execute([
                             "cau_hoi_id" => $question_id,
-                            "giao_vien_id" => $id_giao_vien
+                            "giao_vien_id" => $id_giao_vien,
+                            "mon_hoc_id_xac_nhan" => $mon_id,
+                            "khoi_lop_xac_nhan" => $khoi_lop
                         ]);
                         if ($stmt->fetchColumn()) {
                             $_SESSION["thong_bao_cau_hoi"] = "Đã cập nhật câu hỏi.";
@@ -335,7 +444,7 @@ try {
         }
     } elseif ($id_sua !== null) {
         $stmt = $conn->prepare(
-            "SELECT id, mon_hoc_id, noi_dung, dap_an_a, dap_an_b, dap_an_c, dap_an_d, dap_an_dung, muc_do
+            "SELECT id, mon_hoc_id, khoi_lop, noi_dung, dap_an_a, dap_an_b, dap_an_c, dap_an_d, dap_an_dung, muc_do
              FROM cau_hoi
              WHERE id = :cau_hoi_id
                AND giao_vien_id = :giao_vien_id
@@ -359,7 +468,7 @@ try {
         }
     }
 
-    $sql = "SELECT q.id, q.mon_hoc_id, q.noi_dung, q.dap_an_a, q.dap_an_b,
+    $sql = "SELECT q.id, q.mon_hoc_id, q.khoi_lop, q.noi_dung, q.dap_an_a, q.dap_an_b,
                    q.dap_an_c, q.dap_an_d, q.dap_an_dung, q.muc_do, q.ngay_tao,
                    m.ten_mon
             FROM cau_hoi AS q
@@ -383,6 +492,12 @@ try {
     } elseif ($mon_hoc_loc !== null) {
         $mon_hoc_loc = null;
     }
+    if ($khoi_lop_loc === "chua_phan_loai") {
+        $sql .= " AND q.khoi_lop IS NULL";
+    } elseif ($khoi_lop_loc !== null) {
+        $sql .= " AND q.khoi_lop = :khoi_lop_loc";
+        $tham_so["khoi_lop_loc"] = $khoi_lop_loc;
+    }
     $sql .= " ORDER BY q.ngay_tao DESC, q.id DESC";
     $stmt = $conn->prepare($sql);
     $stmt->execute($tham_so);
@@ -405,7 +520,7 @@ $cac_dap_an = [
     "C" => "dap_an_c",
     "D" => "dap_an_d"
 ];
-$co_bo_loc = $ten_tim_kiem !== "" || $mon_hoc_loc !== null;
+$co_bo_loc = $ten_tim_kiem !== "" || $mon_hoc_loc !== null || $khoi_lop_loc !== null;
 ?>
 <!DOCTYPE html>
 <html lang="vi">
@@ -630,6 +745,13 @@ $co_bo_loc = $ten_tim_kiem !== "" || $mon_hoc_loc !== null;
                                 </select>
                             </div>
                             <div class="col-md-6">
+                                <label class="form-label" for="khoiLop">Khối lớp</label>
+                                <select class="form-select" id="khoiLop" name="khoi_lop" required disabled>
+                                    <option value="">Chọn môn học trước</option>
+                                </select>
+                                <div class="form-text" id="khoiLopHint" aria-live="polite">Vui lòng chọn môn học trước.</div>
+                            </div>
+                            <div class="col-md-6">
                                 <label class="form-label" for="mucDo">Mức độ</label>
                                 <select class="form-select" id="mucDo" name="muc_do" required>
                                     <?php foreach ($cac_muc_do as $ma_muc_do => $ten_muc_do): ?>
@@ -679,6 +801,14 @@ $co_bo_loc = $ten_tim_kiem !== "" || $mon_hoc_loc !== null;
                                 <option value="<?= (int) $mon_hoc["id"] ?>" <?= $mon_hoc_loc === (int) $mon_hoc["id"] ? "selected" : "" ?>><?= $escape($mon_hoc["ten_mon"]) ?></option>
                             <?php endforeach; ?>
                         </select>
+                        <label class="visually-hidden" for="questionGrade">Lọc theo khối lớp</label>
+                        <select class="form-select" id="questionGrade" name="khoi_lop">
+                            <option value="">Tất cả khối</option>
+                            <option value="10" <?= $khoi_lop_loc === "10" ? "selected" : "" ?>>Khối 10</option>
+                            <option value="11" <?= $khoi_lop_loc === "11" ? "selected" : "" ?>>Khối 11</option>
+                            <option value="12" <?= $khoi_lop_loc === "12" ? "selected" : "" ?>>Khối 12</option>
+                            <option value="chua_phan_loai" <?= $khoi_lop_loc === "chua_phan_loai" ? "selected" : "" ?>>Chưa phân loại</option>
+                        </select>
                         <button class="btn btn-primary" type="submit"><i class="bi bi-search me-1" aria-hidden="true"></i>Tìm kiếm</button>
                         <?php if ($co_bo_loc): ?><a class="btn btn-outline-secondary" href="quan_ly_cau_hoi.php">Xóa lọc</a><?php endif; ?>
                     </form>
@@ -693,6 +823,7 @@ $co_bo_loc = $ten_tim_kiem !== "" || $mon_hoc_loc !== null;
                                     <div class="flex-grow-1">
                                         <div class="question-meta">
                                             <span class="question-tag"><i class="bi bi-book" aria-hidden="true"></i><?= $escape($cau_hoi["ten_mon"]) ?></span>
+                                            <span class="question-tag"><?= $cau_hoi["khoi_lop"] === null ? "Chưa phân loại" : "Khối " . $escape($cau_hoi["khoi_lop"]) ?></span>
                                             <span class="question-tag level"><?= $escape($cac_muc_do[$cau_hoi["muc_do"]] ?? $cau_hoi["muc_do"]) ?></span>
                                         </div>
                                         <h3 class="question-title"><?= $escape($cau_hoi["noi_dung"]) ?></h3>
@@ -733,6 +864,63 @@ $co_bo_loc = $ten_tim_kiem !== "" || $mon_hoc_loc !== null;
     </div>
     <script>
         (() => {
+            const khoiLopTheoMon = <?= json_encode(
+                $khoi_lop_theo_mon,
+                JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+            ) ?>;
+            const monHocSelect = document.getElementById("monHoc");
+            const khoiLopSelect = document.getElementById("khoiLop");
+            const khoiLopHint = document.getElementById("khoiLopHint");
+            const khoiLopDaChon = <?= json_encode(
+                (string) ($du_lieu_form["khoi_lop"] ?? ""),
+                JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+            ) ?>;
+            const tenKhoi = { "10": "Khối 10", "11": "Khối 11", "12": "Khối 12" };
+            const capNhatKhoiLop = (khoiLopCanChon = "") => {
+                const monHocId = monHocSelect.value;
+                const duLieuMon = khoiLopTheoMon[monHocId];
+                const cacKhoi = duLieuMon && Array.isArray(duLieuMon.khoi_lop)
+                    ? duLieuMon.khoi_lop
+                    : [];
+
+                khoiLopSelect.replaceChildren();
+                const luaChonMacDinh = document.createElement("option");
+                luaChonMacDinh.value = "";
+
+                if (!monHocId) {
+                    luaChonMacDinh.textContent = "Chọn môn học trước";
+                    khoiLopSelect.append(luaChonMacDinh);
+                    khoiLopSelect.disabled = true;
+                    khoiLopHint.textContent = "Vui lòng chọn môn học trước.";
+                    return;
+                }
+
+                if (cacKhoi.length === 0) {
+                    luaChonMacDinh.textContent = "Không có khối được phân công";
+                    khoiLopSelect.append(luaChonMacDinh);
+                    khoiLopSelect.disabled = true;
+                    khoiLopHint.textContent = "Không có lớp/khối nào được phân công cho môn học này.";
+                    return;
+                }
+
+                luaChonMacDinh.textContent = "Chọn khối lớp";
+                khoiLopSelect.append(luaChonMacDinh);
+                cacKhoi.forEach((khoiLop) => {
+                    const option = document.createElement("option");
+                    option.value = khoiLop;
+                    option.textContent = tenKhoi[khoiLop] || `Khối ${khoiLop}`;
+                    option.selected = String(khoiLop) === String(khoiLopCanChon);
+                    khoiLopSelect.append(option);
+                });
+                khoiLopSelect.disabled = false;
+                khoiLopHint.textContent = khoiLopCanChon && !cacKhoi.includes(khoiLopCanChon)
+                    ? "Khối đã lưu không còn được phân công cho môn này. Vui lòng chọn lại."
+                    : "";
+            };
+
+            monHocSelect.addEventListener("change", () => capNhatKhoiLop());
+            capNhatKhoiLop(khoiLopDaChon);
+
             const sidebar = document.getElementById("teacherSidebar");
             const backdrop = document.getElementById("sidebarBackdrop");
             const toggle = document.getElementById("menuToggle");

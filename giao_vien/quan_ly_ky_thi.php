@@ -107,7 +107,7 @@ try {
     $lop_hoc = array_values($lop_theo_id);
 
     $stmt = $conn->prepare(
-        "SELECT d.id, d.ten_de, d.mon_hoc_id, d.thoi_gian, m.ten_mon,
+        "SELECT d.id, d.ten_de, d.mon_hoc_id, d.khoi_lop, d.thoi_gian, m.ten_mon,
                 COUNT(DISTINCT ctd.id) AS so_cau_hoi
          FROM de_thi AS d
          INNER JOIN mon_hoc AS m ON m.id = d.mon_hoc_id
@@ -122,7 +122,7 @@ try {
                WHERE gm.giao_vien_id = d.giao_vien_id
                  AND gm.mon_hoc_id = d.mon_hoc_id
            )
-         GROUP BY d.id, d.ten_de, d.mon_hoc_id, d.thoi_gian, m.ten_mon
+         GROUP BY d.id, d.ten_de, d.mon_hoc_id, d.khoi_lop, d.thoi_gian, m.ten_mon
          HAVING COUNT(DISTINCT ctd.id) > 0
          ORDER BY d.ten_de, d.id"
     );
@@ -279,6 +279,45 @@ try {
             } elseif (!isset($mon_hoc_theo_lop[(int) $lop_id][(int) $de_thi_theo_id[(int) $de_thi_id]["mon_hoc_id"]])) {
                 $loi = "Môn học của đề thi chưa được Admin phân công cho bạn tại lớp đã chọn.";
             }
+            if ($loi === "") {
+                $stmt = $conn->prepare(
+                    "SELECT d.khoi_lop AS khoi_lop_de, l.khoi_lop AS khoi_lop_lop
+                     FROM de_thi AS d
+                     INNER JOIN lop_hoc AS l ON l.id = :lop_hoc_id_kiem_tra
+                     INNER JOIN nguoi_dung AS u
+                         ON u.id = d.giao_vien_id
+                        AND u.vai_tro = 'giaovien'
+                        AND u.trang_thai_duyet = 'da_duyet'
+                     WHERE d.id = :de_thi_id_kiem_tra
+                       AND d.giao_vien_id = :giao_vien_id_kiem_tra
+                       AND EXISTS (
+                           SELECT 1
+                           FROM phan_cong_giang_day AS pc
+                           WHERE pc.giao_vien_id = d.giao_vien_id
+                             AND pc.lop_hoc_id = l.id
+                             AND pc.mon_hoc_id = d.mon_hoc_id
+                       )
+                       AND EXISTS (
+                           SELECT 1
+                           FROM chi_tiet_de_thi AS ctd
+                           WHERE ctd.de_thi_id = d.id
+                       )
+                     LIMIT 1"
+                );
+                $stmt->execute([
+                    "lop_hoc_id_kiem_tra" => $lop_id,
+                    "de_thi_id_kiem_tra" => $de_thi_id,
+                    "giao_vien_id_kiem_tra" => $id_giao_vien
+                ]);
+                $khoi_de_va_lop = $stmt->fetch();
+                if (!$khoi_de_va_lop) {
+                    $loi = "Đề thi hoặc lớp không hợp lệ, không thuộc quyền quản lý của bạn hoặc môn học chưa được phân công tại lớp.";
+                } elseif ($khoi_de_va_lop["khoi_lop_de"] === null) {
+                    $loi = "Đề thi chưa được phân loại khối. Vui lòng phân loại đề trước khi tổ chức kỳ thi.";
+                } elseif ((string) $khoi_de_va_lop["khoi_lop_de"] !== (string) $khoi_de_va_lop["khoi_lop_lop"]) {
+                    $loi = "Đề thi không phù hợp với khối lớp đã chọn.";
+                }
+            }
             if ($loi === "" && (!$bat_dau || !$ket_thuc)) {
                 $loi = "Vui lòng nhập thời gian bắt đầu và kết thúc hợp lệ.";
             } elseif ($loi === "" && $ket_thuc <= $bat_dau) {
@@ -371,6 +410,8 @@ try {
                                 AND pc.mon_hoc_id = d.mon_hoc_id
                              WHERE d.id = :de_thi_id
                                AND d.giao_vien_id = :giao_vien_id
+                               AND d.khoi_lop IS NOT NULL
+                               AND d.khoi_lop = l.khoi_lop
                                AND EXISTS (
                                    SELECT 1 FROM chi_tiet_de_thi AS ctd
                                    WHERE ctd.de_thi_id = d.id
@@ -423,6 +464,8 @@ try {
                                       AND pc_moi.mon_hoc_id = d_moi.mon_hoc_id
                                    WHERE d_moi.id = :de_thi_id_kiem_tra
                                      AND d_moi.giao_vien_id = :giao_vien_id_kiem_tra
+                                     AND d_moi.khoi_lop IS NOT NULL
+                                     AND d_moi.khoi_lop = l.khoi_lop
                                      AND EXISTS (
                                          SELECT 1
                                          FROM chi_tiet_de_thi AS ctd
@@ -676,8 +719,8 @@ $ten_trang_thai = [
                                 <select class="form-select" id="deThi" name="de_thi_id" required <?= count($de_thi_hop_le) === 0 ? "disabled" : "" ?>>
                                     <option value="">Chọn đề thi</option>
                                     <?php foreach ($de_thi_hop_le as $de_thi): ?>
-                                        <option value="<?= (int) $de_thi["id"] ?>" data-mon-hoc-id="<?= (int) $de_thi["mon_hoc_id"] ?>" <?= (string) $du_lieu_form["de_thi_id"] === (string) $de_thi["id"] ? "selected" : "" ?>>
-                                            <?= $escape($de_thi["ten_de"]) ?> — <?= $escape($de_thi["ten_mon"]) ?> (<?= (int) $de_thi["so_cau_hoi"] ?> câu)
+                                        <option value="<?= (int) $de_thi["id"] ?>" data-mon-hoc-id="<?= (int) $de_thi["mon_hoc_id"] ?>" data-khoi-lop="<?= $de_thi["khoi_lop"] === null ? "" : $escape($de_thi["khoi_lop"]) ?>" <?= (string) $du_lieu_form["de_thi_id"] === (string) $de_thi["id"] ? "selected" : "" ?>>
+                                            <?= $escape($de_thi["ten_de"]) ?> — <?= $escape($de_thi["ten_mon"]) ?> · <?= $de_thi["khoi_lop"] === null ? "Chưa phân loại" : "Khối " . $escape($de_thi["khoi_lop"]) ?> (<?= (int) $de_thi["so_cau_hoi"] ?> câu)
                                         </option>
                                     <?php endforeach; ?>
                                 </select>
@@ -687,11 +730,12 @@ $ten_trang_thai = [
                                 <select class="form-select" id="lopHoc" name="lop_hoc_id" required <?= count($lop_hoc) === 0 ? "disabled" : "" ?>>
                                     <option value="">Chọn lớp</option>
                                     <?php foreach ($lop_hoc as $lop): ?>
-                                        <option value="<?= (int) $lop["id"] ?>" <?= (string) $du_lieu_form["lop_hoc_id"] === (string) $lop["id"] ? "selected" : "" ?>>
+                                        <option value="<?= (int) $lop["id"] ?>" data-khoi-lop="<?= $escape($lop["khoi_lop"]) ?>" <?= (string) $du_lieu_form["lop_hoc_id"] === (string) $lop["id"] ? "selected" : "" ?>>
                                             <?= $escape($lop["ten_lop"]) ?> · Khối <?= $escape($lop["khoi_lop"]) ?> · <?= $escape($lop["nam_hoc"]) ?>
                                         </option>
                                     <?php endforeach; ?>
                                 </select>
+                                <div class="small text-secondary mt-2" id="examFilterMessage" role="status" aria-live="polite" hidden></div>
                             </div>
                             <div class="col-lg-4 col-sm-6">
                                 <label class="form-label" for="ngayBatDau">Thời gian bắt đầu</label>
@@ -781,19 +825,43 @@ $ten_trang_thai = [
             const end = document.getElementById("ngayKetThuc");
             const classSelect = document.getElementById("lopHoc");
             const examSelect = document.getElementById("deThi");
+            const examFilterMessage = document.getElementById("examFilterMessage");
             const assignmentsByClass = <?= json_encode($mon_hoc_theo_lop, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
             const filterExamsByClass = () => {
-                const assignedSubjects = assignmentsByClass[classSelect.value] || null;
+                const selectedClass = classSelect.value
+                    ? classSelect.options[classSelect.selectedIndex]
+                    : null;
+                const assignedSubjects = selectedClass
+                    ? assignmentsByClass[classSelect.value] || {}
+                    : null;
+                const classGrade = selectedClass ? selectedClass.dataset.khoiLop : "";
                 let selectedExamAllowed = examSelect.value === "";
+                let visibleExamCount = 0;
                 Array.from(examSelect.options).forEach((option) => {
                     if (option.value === "") return;
-                    const isAllowed = !assignedSubjects
-                        || Object.prototype.hasOwnProperty.call(assignedSubjects, option.dataset.monHocId);
+                    const examGrade = option.dataset.khoiLop || "";
+                    const isAllowed = examGrade !== ""
+                        && (!assignedSubjects
+                            || Object.prototype.hasOwnProperty.call(assignedSubjects, option.dataset.monHocId))
+                        && (!selectedClass || (classGrade !== "" && examGrade === classGrade));
                     option.hidden = !isAllowed;
                     option.disabled = !isAllowed;
+                    if (isAllowed) visibleExamCount += 1;
                     if (option.selected && !isAllowed) selectedExamAllowed = false;
                 });
                 if (!selectedExamAllowed) examSelect.value = "";
+                if (examFilterMessage) {
+                    if (!selectedClass) {
+                        examFilterMessage.textContent = "";
+                        examFilterMessage.hidden = true;
+                    } else if (visibleExamCount === 0) {
+                        examFilterMessage.textContent = "Chưa có đề thi phù hợp với môn học và khối lớp đã chọn.";
+                        examFilterMessage.hidden = false;
+                    } else {
+                        examFilterMessage.textContent = "";
+                        examFilterMessage.hidden = true;
+                    }
+                }
             };
             if (classSelect && examSelect) {
                 classSelect.addEventListener("change", filterExamsByClass);
