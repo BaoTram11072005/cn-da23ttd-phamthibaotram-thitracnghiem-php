@@ -88,11 +88,52 @@ try {
                  ON bl.ky_thi_id = k.id
                 AND bl.hoc_sinh_id = :hoc_sinh_id
              WHERE k.lop_hoc_id = :lop_hoc_id
+               AND (
+                   k.ky_thi_goc_id IS NULL
+                   OR (
+                       bl.id IS NULL
+                       AND EXISTS (
+                           SELECT 1
+                           FROM ky_thi AS ky_thi_goc
+                           INNER JOIN nguoi_dung AS hs_goc
+                               ON hs_goc.id = :hoc_sinh_id_eligibility
+                              AND hs_goc.vai_tro = 'hocsinh'
+                              AND hs_goc.lop_hoc_id = ky_thi_goc.lop_hoc_id
+                           LEFT JOIN bai_lam AS bl_goc
+                               ON bl_goc.ky_thi_id = ky_thi_goc.id
+                              AND bl_goc.hoc_sinh_id = hs_goc.id
+                           WHERE ky_thi_goc.id = k.ky_thi_goc_id
+                             AND ky_thi_goc.ky_thi_goc_id IS NULL
+                             AND ky_thi_goc.ngay_ket_thuc <= NOW()
+                             AND k.lop_hoc_id = ky_thi_goc.lop_hoc_id
+                             AND (
+                                 bl_goc.id IS NULL
+                                 OR (
+                                     bl_goc.trang_thai IN ('da_nop', 'da_cham')
+                                     AND bl_goc.thoi_gian_nop IS NOT NULL
+                                     AND bl_goc.diem IS NOT NULL
+                                     AND bl_goc.diem >= 0
+                                     AND bl_goc.diem < 5
+                                 )
+                             )
+                       )
+                   )
+                   OR (
+                       bl.trang_thai = 'dang_lam'
+                       AND bl.thoi_gian_nop IS NULL
+                       AND NOW() >= k.ngay_bat_dau
+                       AND NOW() < LEAST(
+                           k.ngay_ket_thuc,
+                           DATE_ADD(bl.thoi_gian_bat_dau, INTERVAL d.thoi_gian MINUTE)
+                       )
+                   )
+               )
              ORDER BY k.ngay_bat_dau DESC, k.id DESC"
         );
         $stmt->execute([
             "hoc_sinh_id" => $hoc_sinh["id"],
-            "lop_hoc_id" => $hoc_sinh["lop_hoc_id"]
+            "lop_hoc_id" => $hoc_sinh["lop_hoc_id"],
+            "hoc_sinh_id_eligibility" => $hoc_sinh["id"]
         ]);
         $danh_sach_ky_thi = $stmt->fetchAll();
     }

@@ -31,16 +31,28 @@ $id_sua = isset($_GET["sua"]) && is_string($_GET["sua"])
     ? filter_var($_GET["sua"], FILTER_VALIDATE_INT, ["options" => ["min_range" => 1]])
     : null;
 $id_sua = $id_sua === false ? null : $id_sua;
+$id_tao_thi_lai = isset($_GET["tao_thi_lai"]) && is_string($_GET["tao_thi_lai"])
+    ? filter_var($_GET["tao_thi_lai"], FILTER_VALIDATE_INT, ["options" => ["min_range" => 1]])
+    : null;
+$id_tao_thi_lai = $id_tao_thi_lai === false ? null : $id_tao_thi_lai;
 $de_thi_dang_sua = null;
+$ky_thi_goc_tao_lai = null;
 $lop_hoc = [];
 $lop_theo_id = [];
 $mon_hoc_theo_lop = [];
 $de_thi_hop_le = [];
+$de_thi_tao_lai_hop_le = [];
 $danh_sach_ky_thi = [];
 $du_lieu_form = [
     "ten_ky_thi" => "",
     "de_thi_id" => "",
     "lop_hoc_id" => "",
+    "ngay_bat_dau" => "",
+    "ngay_ket_thuc" => ""
+];
+$du_lieu_form_tao_lai = [
+    "ten_ky_thi" => "",
+    "de_thi_id" => "",
     "ngay_bat_dau" => "",
     "ngay_ket_thuc" => ""
 ];
@@ -176,6 +188,86 @@ try {
         }
     }
 
+    if ($id_tao_thi_lai !== null && $id_sua === null) {
+        $stmt = $conn->prepare(
+            "SELECT k.id, k.ten_ky_thi, k.lop_hoc_id, k.de_thi_id, k.ngay_ket_thuc,
+                    d.mon_hoc_id, d.khoi_lop AS khoi_lop_de, d.ten_de,
+                    m.ten_mon, l.ten_lop, l.khoi_lop AS khoi_lop_lop, l.nam_hoc
+             FROM ky_thi AS k
+             INNER JOIN de_thi AS d ON d.id = k.de_thi_id
+             INNER JOIN mon_hoc AS m ON m.id = d.mon_hoc_id
+             INNER JOIN lop_hoc AS l ON l.id = k.lop_hoc_id
+             INNER JOIN nguoi_dung AS u
+                 ON u.id = d.giao_vien_id
+                AND u.vai_tro = 'giaovien'
+                AND u.trang_thai_duyet = 'da_duyet'
+             WHERE k.id = :ky_thi_goc_id
+               AND k.ky_thi_goc_id IS NULL
+               AND k.ngay_ket_thuc <= NOW()
+               AND d.khoi_lop = l.khoi_lop
+               AND d.giao_vien_id = :giao_vien_so_huu
+               AND EXISTS (
+                   SELECT 1
+                   FROM phan_cong_giang_day AS pc
+                   WHERE pc.giao_vien_id = :giao_vien_phan_cong
+                     AND pc.lop_hoc_id = k.lop_hoc_id
+                     AND pc.mon_hoc_id = d.mon_hoc_id
+               )
+             LIMIT 1"
+        );
+        $stmt->execute([
+            "ky_thi_goc_id" => $id_tao_thi_lai,
+            "giao_vien_so_huu" => $id_giao_vien,
+            "giao_vien_phan_cong" => $id_giao_vien
+        ]);
+        $ky_thi_goc_tao_lai = $stmt->fetch();
+
+        if (!$ky_thi_goc_tao_lai) {
+            $loi = "Kỳ thi gốc không tồn tại, chưa kết thúc, không thuộc quyền quản lý của bạn hoặc bạn không còn được phân công môn tại lớp này.";
+        } else {
+            $stmt = $conn->prepare(
+                "SELECT d.id, d.ten_de, d.thoi_gian, d.khoi_lop, m.ten_mon
+                 FROM de_thi AS d
+                 INNER JOIN mon_hoc AS m ON m.id = d.mon_hoc_id
+                 INNER JOIN nguoi_dung AS u
+                     ON u.id = d.giao_vien_id
+                    AND u.vai_tro = 'giaovien'
+                    AND u.trang_thai_duyet = 'da_duyet'
+                 WHERE d.giao_vien_id = :giao_vien_so_huu
+                   AND d.mon_hoc_id = :mon_hoc_goc
+                   AND d.khoi_lop = :khoi_lop_goc
+                   AND EXISTS (
+                       SELECT 1
+                       FROM chi_tiet_de_thi AS ctd
+                       WHERE ctd.de_thi_id = d.id
+                   )
+                   AND EXISTS (
+                       SELECT 1
+                       FROM phan_cong_giang_day AS pc
+                       WHERE pc.giao_vien_id = :giao_vien_phan_cong
+                         AND pc.lop_hoc_id = :lop_hoc_goc
+                         AND pc.mon_hoc_id = d.mon_hoc_id
+                   )
+                   AND EXISTS (
+                       SELECT 1
+                       FROM giao_vien_mon_hoc AS gm
+                       WHERE gm.giao_vien_id = :giao_vien_mon_hoc
+                         AND gm.mon_hoc_id = d.mon_hoc_id
+                   )
+                 ORDER BY d.ten_de, d.id"
+            );
+            $stmt->execute([
+                "giao_vien_so_huu" => $id_giao_vien,
+                "mon_hoc_goc" => $ky_thi_goc_tao_lai["mon_hoc_id"],
+                "khoi_lop_goc" => $ky_thi_goc_tao_lai["khoi_lop_lop"],
+                "giao_vien_phan_cong" => $id_giao_vien,
+                "lop_hoc_goc" => $ky_thi_goc_tao_lai["lop_hoc_id"],
+                "giao_vien_mon_hoc" => $id_giao_vien
+            ]);
+            $de_thi_tao_lai_hop_le = $stmt->fetchAll();
+        }
+    }
+
     if ($_SERVER["REQUEST_METHOD"] === "POST") {
         $token_gui_len = $_POST["csrf_token"] ?? "";
         $hanh_dong = $_POST["hanh_dong"] ?? "";
@@ -183,15 +275,21 @@ try {
         $post_ky_thi_id = is_string($post_id_raw)
             ? filter_var($post_id_raw, FILTER_VALIDATE_INT, ["options" => ["min_range" => 1]])
             : false;
+        $post_ky_thi_goc_raw = $_POST["ky_thi_goc_id"] ?? "";
+        $post_ky_thi_goc_id = is_string($post_ky_thi_goc_raw)
+            ? filter_var($post_ky_thi_goc_raw, FILTER_VALIDATE_INT, ["options" => ["min_range" => 1]])
+            : false;
 
         if (
             !is_string($token_gui_len)
             || !hash_equals($_SESSION["csrf_ky_thi"], $token_gui_len)
         ) {
             $loi = "Phiên làm việc không hợp lệ hoặc đã hết hạn. Vui lòng tải lại trang và thử lại.";
-        } elseif (!is_string($hanh_dong) || !in_array($hanh_dong, ["tao", "cap_nhat", "huy"], true)) {
+        } elseif (!is_string($hanh_dong) || !in_array($hanh_dong, ["tao", "tao_thi_lai", "cap_nhat", "huy"], true)) {
             $loi = "Thao tác không hợp lệ.";
-        } elseif ($hanh_dong !== "tao" && $post_ky_thi_id === false) {
+        } elseif ($hanh_dong === "tao_thi_lai" && $post_ky_thi_goc_id === false) {
+            $loi = "Mã kỳ thi gốc không hợp lệ.";
+        } elseif ($hanh_dong !== "tao" && $hanh_dong !== "tao_thi_lai" && $post_ky_thi_id === false) {
             $loi = "Kỳ thi cần thao tác không hợp lệ.";
         } elseif ($hanh_dong === "huy") {
             $conn->beginTransaction();
@@ -243,6 +341,192 @@ try {
             }
             if ($conn->inTransaction()) {
                 $conn->rollBack();
+            }
+        } elseif ($hanh_dong === "tao_thi_lai") {
+            $ten_ky_thi = isset($_POST["ten_ky_thi"]) && is_string($_POST["ten_ky_thi"])
+                ? trim($_POST["ten_ky_thi"])
+                : "";
+            $de_thi_raw = $_POST["de_thi_id"] ?? "";
+            $de_thi_id = is_string($de_thi_raw)
+                ? filter_var($de_thi_raw, FILTER_VALIDATE_INT, ["options" => ["min_range" => 1]])
+                : false;
+            $bat_dau_raw = $_POST["ngay_bat_dau"] ?? "";
+            $ket_thuc_raw = $_POST["ngay_ket_thuc"] ?? "";
+            $bat_dau = $doc_thoi_gian($bat_dau_raw);
+            $ket_thuc = $doc_thoi_gian($ket_thuc_raw);
+            $du_lieu_form_tao_lai = [
+                "ten_ky_thi" => $ten_ky_thi,
+                "de_thi_id" => $de_thi_id === false ? "" : (string) $de_thi_id,
+                "ngay_bat_dau" => is_string($bat_dau_raw) ? $bat_dau_raw : "",
+                "ngay_ket_thuc" => is_string($ket_thuc_raw) ? $ket_thuc_raw : ""
+            ];
+
+            if ($ten_ky_thi === "") {
+                $loi = "Vui lòng nhập tên kỳ thi lại.";
+            } elseif (strlen($ten_ky_thi) > 200) {
+                $loi = "Tên kỳ thi không được vượt quá 200 byte.";
+            } elseif ($de_thi_id === false) {
+                $loi = "Mã đề thi kỳ thi lại không hợp lệ.";
+            } elseif (!$bat_dau || !$ket_thuc) {
+                $loi = "Vui lòng nhập thời gian bắt đầu và kết thúc hợp lệ.";
+            } elseif ($ket_thuc <= $bat_dau) {
+                $loi = "Thời gian kết thúc phải sau thời gian bắt đầu.";
+            }
+
+            if ($loi === "") {
+                $conn->beginTransaction();
+                $stmt = $conn->prepare(
+                    "SELECT id, ky_thi_goc_id, de_thi_id, lop_hoc_id,
+                            (ngay_ket_thuc <= NOW()) AS da_ket_thuc
+                     FROM ky_thi
+                     WHERE id = :ky_thi_goc_id
+                     FOR UPDATE"
+                );
+                $stmt->execute(["ky_thi_goc_id" => $post_ky_thi_goc_id]);
+                $ky_thi_goc_post = $stmt->fetch();
+
+                if (!$ky_thi_goc_post) {
+                    $loi = "Kỳ thi gốc không tồn tại.";
+                } elseif ($ky_thi_goc_post["ky_thi_goc_id"] !== null) {
+                    $loi = "Không thể tạo kỳ thi lại từ một kỳ thi lại khác.";
+                } elseif ((int) $ky_thi_goc_post["da_ket_thuc"] !== 1) {
+                    $loi = "Kỳ thi gốc chưa kết thúc.";
+                }
+
+                if ($loi === "") {
+                    $stmt = $conn->prepare(
+                        "SELECT id
+                         FROM nguoi_dung
+                         WHERE id = :giao_vien_id
+                           AND vai_tro = 'giaovien'
+                           AND trang_thai_duyet = 'da_duyet'
+                         FOR UPDATE"
+                    );
+                    $stmt->execute(["giao_vien_id" => $id_giao_vien]);
+                    if (!$stmt->fetchColumn()) {
+                        $loi = "Tài khoản giáo viên chưa được duyệt hoặc không còn hợp lệ.";
+                    }
+                }
+
+                if ($loi === "") {
+                    $stmt = $conn->prepare(
+                        "SELECT d.mon_hoc_id, d.khoi_lop AS khoi_lop_de,
+                                l.khoi_lop AS khoi_lop_lop
+                         FROM de_thi AS d
+                         INNER JOIN lop_hoc AS l ON l.id = :lop_hoc_id_goc
+                         WHERE d.id = :de_thi_id_goc
+                           AND d.giao_vien_id = :giao_vien_so_huu_goc
+                           AND EXISTS (
+                               SELECT 1
+                               FROM phan_cong_giang_day AS pc
+                               WHERE pc.giao_vien_id = :giao_vien_phan_cong_goc
+                                 AND pc.lop_hoc_id = l.id
+                                 AND pc.mon_hoc_id = d.mon_hoc_id
+                           )
+                         FOR UPDATE"
+                    );
+                    $stmt->execute([
+                        "lop_hoc_id_goc" => $ky_thi_goc_post["lop_hoc_id"],
+                        "de_thi_id_goc" => $ky_thi_goc_post["de_thi_id"],
+                        "giao_vien_so_huu_goc" => $id_giao_vien,
+                        "giao_vien_phan_cong_goc" => $id_giao_vien
+                    ]);
+                    $de_thi_goc_post = $stmt->fetch();
+                    if (!$de_thi_goc_post) {
+                        $loi = "Đề thi gốc không thuộc quyền sở hữu của bạn hoặc bạn không còn được phân công môn tại lớp này.";
+                    } elseif (
+                        $de_thi_goc_post["khoi_lop_de"] === null
+                        || (string) $de_thi_goc_post["khoi_lop_de"] !== (string) $de_thi_goc_post["khoi_lop_lop"]
+                    ) {
+                        $loi = "Môn học hoặc khối của kỳ thi gốc không còn phù hợp với lớp.";
+                    }
+                }
+
+                if ($loi === "") {
+                    $stmt = $conn->prepare(
+                        "SELECT d.id
+                         FROM de_thi AS d
+                         INNER JOIN nguoi_dung AS u
+                             ON u.id = d.giao_vien_id
+                            AND u.vai_tro = 'giaovien'
+                            AND u.trang_thai_duyet = 'da_duyet'
+                         WHERE d.id = :de_thi_id_lai
+                           AND d.giao_vien_id = :giao_vien_so_huu_lai
+                           AND d.mon_hoc_id = :mon_hoc_goc
+                           AND d.khoi_lop = :khoi_lop_goc
+                           AND EXISTS (
+                               SELECT 1
+                               FROM chi_tiet_de_thi AS ctd
+                               WHERE ctd.de_thi_id = d.id
+                           )
+                           AND EXISTS (
+                               SELECT 1
+                               FROM phan_cong_giang_day AS pc
+                               WHERE pc.giao_vien_id = :giao_vien_phan_cong_lai
+                                 AND pc.lop_hoc_id = :lop_hoc_goc
+                                 AND pc.mon_hoc_id = d.mon_hoc_id
+                           )
+                           AND EXISTS (
+                               SELECT 1
+                               FROM giao_vien_mon_hoc AS gm
+                               WHERE gm.giao_vien_id = :giao_vien_mon_hoc_lai
+                                 AND gm.mon_hoc_id = d.mon_hoc_id
+                           )
+                         FOR UPDATE"
+                    );
+                    $stmt->execute([
+                        "de_thi_id_lai" => $de_thi_id,
+                        "giao_vien_so_huu_lai" => $id_giao_vien,
+                        "mon_hoc_goc" => $de_thi_goc_post["mon_hoc_id"],
+                        "khoi_lop_goc" => $de_thi_goc_post["khoi_lop_lop"],
+                        "giao_vien_phan_cong_lai" => $id_giao_vien,
+                        "lop_hoc_goc" => $ky_thi_goc_post["lop_hoc_id"],
+                        "giao_vien_mon_hoc_lai" => $id_giao_vien
+                    ]);
+                    if (!$stmt->fetchColumn()) {
+                        $loi = "Đề thi đã chọn không thuộc quyền sở hữu của bạn, không có câu hỏi hoặc không phù hợp môn, khối và phân công lớp của kỳ thi gốc.";
+                    }
+                }
+
+                if ($loi === "") {
+                    $bat_dau_sql = $bat_dau->format("Y-m-d H:i:s");
+                    $ket_thuc_sql = $ket_thuc->format("Y-m-d H:i:s");
+                    $stmt = $conn->prepare(
+                        "INSERT INTO ky_thi
+                            (ky_thi_goc_id, ten_ky_thi, de_thi_id, lop_hoc_id,
+                             ngay_bat_dau, ngay_ket_thuc, trang_thai)
+                         VALUES (
+                            :ky_thi_goc_id_moi, :ten_ky_thi_moi, :de_thi_id_moi, :lop_hoc_id_goc,
+                            :ngay_bat_dau_moi, :ngay_ket_thuc_moi,
+                            CASE
+                                WHEN NOW() < :bat_dau_trang_thai_moi THEN 'chua_bat_dau'
+                                WHEN NOW() < :ket_thuc_trang_thai_moi THEN 'dang_dien_ra'
+                                ELSE 'da_ket_thuc'
+                            END
+                         )"
+                    );
+                    $stmt->execute([
+                        "ky_thi_goc_id_moi" => $ky_thi_goc_post["id"],
+                        "ten_ky_thi_moi" => $ten_ky_thi,
+                        "de_thi_id_moi" => $de_thi_id,
+                        "lop_hoc_id_goc" => $ky_thi_goc_post["lop_hoc_id"],
+                        "ngay_bat_dau_moi" => $bat_dau_sql,
+                        "ngay_ket_thuc_moi" => $ket_thuc_sql,
+                        "bat_dau_trang_thai_moi" => $bat_dau_sql,
+                        "ket_thuc_trang_thai_moi" => $ket_thuc_sql
+                    ]);
+                    if ($stmt->rowCount() === 1) {
+                        $conn->commit();
+                        $_SESSION["thong_bao_ky_thi"] = "Đã tạo kỳ thi lại thành công.";
+                        header("Location: quan_ly_ky_thi.php");
+                        exit;
+                    }
+                    $loi = "Không thể tạo kỳ thi lại.";
+                }
+
+                if ($conn->inTransaction()) {
+                    $conn->rollBack();
+                }
             }
         } elseif ($loi === "") {
             $ten_ky_thi = isset($_POST["ten_ky_thi"]) && is_string($_POST["ten_ky_thi"])
@@ -536,9 +820,19 @@ try {
     }
 
     $stmt = $conn->prepare(
-        "SELECT k.id, k.ten_ky_thi, k.de_thi_id, k.lop_hoc_id, k.ngay_bat_dau, k.ngay_ket_thuc,
-                d.ten_de, l.ten_lop, l.khoi_lop, l.nam_hoc,
+        "SELECT k.id, k.ky_thi_goc_id, k.ten_ky_thi, k.de_thi_id, k.lop_hoc_id, k.ngay_bat_dau, k.ngay_ket_thuc,
+                d.ten_de, d.mon_hoc_id, m.ten_mon, l.ten_lop, l.khoi_lop, l.nam_hoc,
                 (SELECT COUNT(*) FROM bai_lam AS bl WHERE bl.ky_thi_id = k.id) AS so_bai_lam,
+                (
+                d.khoi_lop = l.khoi_lop
+                AND EXISTS (
+                    SELECT 1
+                    FROM phan_cong_giang_day AS pc
+                    WHERE pc.giao_vien_id = :giao_vien_phan_cong
+                      AND pc.lop_hoc_id = k.lop_hoc_id
+                      AND pc.mon_hoc_id = d.mon_hoc_id
+                )
+                ) AS du_dieu_kien_tao_thi_lai,
                 CASE
                     WHEN NOW() < k.ngay_bat_dau THEN 'chua_bat_dau'
                     WHEN NOW() < k.ngay_ket_thuc THEN 'dang_dien_ra'
@@ -546,11 +840,15 @@ try {
                 END AS trang_thai_thuc_te
          FROM ky_thi AS k
          INNER JOIN de_thi AS d ON d.id = k.de_thi_id
+         INNER JOIN mon_hoc AS m ON m.id = d.mon_hoc_id
          INNER JOIN lop_hoc AS l ON l.id = k.lop_hoc_id
          WHERE d.giao_vien_id = :giao_vien_id
          ORDER BY k.ngay_bat_dau DESC, k.id DESC"
     );
-    $stmt->execute(["giao_vien_id" => $id_giao_vien]);
+    $stmt->execute([
+        "giao_vien_phan_cong" => $id_giao_vien,
+        "giao_vien_id" => $id_giao_vien
+    ]);
     $danh_sach_ky_thi = $stmt->fetchAll();
 } catch (Throwable $e) {
     if ($conn->inTransaction()) {
@@ -695,14 +993,62 @@ $ten_trang_thai = [
 
             <main class="dashboard-main">
                 <div class="page-heading">
-                    <div><h2><?= $che_do_sua ? "Chỉnh sửa kỳ thi" : "Kỳ thi của tôi" ?></h2><p>Chỉ chọn đề thi do bạn tạo và có ít nhất một câu hỏi.</p></div>
-                    <?php if ($che_do_sua): ?><a class="btn btn-outline-primary" href="quan_ly_ky_thi.php"><i class="bi bi-arrow-left me-1" aria-hidden="true"></i>Quay lại danh sách</a><?php else: ?><a class="btn btn-primary" href="#formKyThi"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Tạo kỳ thi</a><?php endif; ?>
+                    <div><h2><?= $che_do_sua ? "Chỉnh sửa kỳ thi" : ($ky_thi_goc_tao_lai !== null ? "Tạo kỳ thi lại" : "Kỳ thi của tôi") ?></h2><p>Chỉ chọn đề thi do bạn tạo và có ít nhất một câu hỏi.</p></div>
+                    <?php if ($che_do_sua || $ky_thi_goc_tao_lai !== null): ?><a class="btn btn-outline-primary" href="quan_ly_ky_thi.php"><i class="bi bi-arrow-left me-1" aria-hidden="true"></i>Quay lại danh sách</a><?php else: ?><a class="btn btn-primary" href="#formKyThi"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Tạo kỳ thi</a><?php endif; ?>
                 </div>
                 <?php if ($thong_bao !== ""): ?><div class="alert alert-info small" role="status"><?= $escape($thong_bao) ?></div><?php endif; ?>
                 <?php if ($loi !== ""): ?><div class="alert alert-danger small" role="alert"><?= $escape($loi) ?></div><?php endif; ?>
-                <?php if (count($de_thi_hop_le) === 0): ?><div class="alert alert-warning small" role="status">Bạn chưa có đề thi đủ điều kiện. Hãy tạo đề thi có ít nhất một câu hỏi trong <a href="quan_ly_de_thi.php">Quản lý đề thi</a> trước.</div><?php endif; ?>
+                <?php if ($ky_thi_goc_tao_lai === null && count($de_thi_hop_le) === 0): ?><div class="alert alert-warning small" role="status">Bạn chưa có đề thi đủ điều kiện. Hãy tạo đề thi có ít nhất một câu hỏi trong <a href="quan_ly_de_thi.php">Quản lý đề thi</a> trước.</div><?php endif; ?>
                 <?php if (count($lop_hoc) === 0): ?><div class="alert alert-warning small" role="status">Hiện chưa có lớp học để phân công kỳ thi.</div><?php endif; ?>
 
+                <?php if ($ky_thi_goc_tao_lai !== null): ?>
+                    <section class="panel" id="formThiLai" aria-labelledby="formThiLaiTitle">
+                        <h3 id="formThiLaiTitle">Thông tin kỳ thi gốc và kỳ thi lại</h3>
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6"><div class="small text-secondary">Kỳ thi gốc</div><strong><?= $escape($ky_thi_goc_tao_lai["ten_ky_thi"]) ?></strong></div>
+                            <div class="col-md-6"><div class="small text-secondary">Lớp / khối / năm học</div><strong><?= $escape($ky_thi_goc_tao_lai["ten_lop"]) ?> · Khối <?= $escape($ky_thi_goc_tao_lai["khoi_lop_lop"]) ?> · <?= $escape($ky_thi_goc_tao_lai["nam_hoc"]) ?></strong></div>
+                            <div class="col-md-6"><div class="small text-secondary">Môn học</div><strong><?= $escape($ky_thi_goc_tao_lai["ten_mon"]) ?></strong></div>
+                            <div class="col-md-6"><div class="small text-secondary">Đề thi gốc</div><strong><?= $escape($ky_thi_goc_tao_lai["ten_de"]) ?></strong></div>
+                        </div>
+                        <?php if (count($de_thi_tao_lai_hop_le) === 0): ?>
+                            <div class="alert alert-warning small" role="status">Không có đề thi cùng môn và khối, có câu hỏi, thuộc quyền quản lý và phù hợp phân công hiện tại của bạn.</div>
+                        <?php endif; ?>
+                        <form class="exam-form" method="post" action="quan_ly_ky_thi.php?tao_thi_lai=<?= (int) $ky_thi_goc_tao_lai["id"] ?>#formThiLai">
+                            <input type="hidden" name="csrf_token" value="<?= $escape($_SESSION["csrf_ky_thi"]) ?>">
+                            <input type="hidden" name="hanh_dong" value="tao_thi_lai">
+                            <input type="hidden" name="ky_thi_goc_id" value="<?= (int) $ky_thi_goc_tao_lai["id"] ?>">
+                            <div class="row g-3">
+                                <div class="col-lg-6">
+                                    <label class="form-label" for="tenKyThiLai">Tên kỳ thi lại</label>
+                                    <input class="form-control" id="tenKyThiLai" name="ten_ky_thi" type="text" maxlength="200" required value="<?= $escape($du_lieu_form_tao_lai["ten_ky_thi"]) ?>">
+                                </div>
+                                <div class="col-lg-6">
+                                    <label class="form-label" for="deThiLai">Đề thi kỳ thi lại</label>
+                                    <select class="form-select" id="deThiLai" name="de_thi_id" required <?= count($de_thi_tao_lai_hop_le) === 0 ? "disabled" : "" ?>>
+                                        <option value="">Chọn đề thi cùng môn và khối</option>
+                                        <?php foreach ($de_thi_tao_lai_hop_le as $de_thi): ?>
+                                            <option value="<?= (int) $de_thi["id"] ?>" <?= (string) $du_lieu_form_tao_lai["de_thi_id"] === (string) $de_thi["id"] ? "selected" : "" ?>><?= $escape($de_thi["ten_de"]) ?> · <?= $escape($de_thi["ten_mon"]) ?> · Khối <?= $escape($de_thi["khoi_lop"]) ?> (<?= (int) $de_thi["thoi_gian"] ?> phút)</option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label" for="ngayBatDauThiLai">Thời gian bắt đầu</label>
+                                    <input class="form-control" id="ngayBatDauThiLai" name="ngay_bat_dau" type="datetime-local" required value="<?= $escape($du_lieu_form_tao_lai["ngay_bat_dau"]) ?>">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label" for="ngayKetThucThiLai">Thời gian kết thúc</label>
+                                    <input class="form-control" id="ngayKetThucThiLai" name="ngay_ket_thuc" type="datetime-local" required value="<?= $escape($du_lieu_form_tao_lai["ngay_ket_thuc"]) ?>">
+                                </div>
+                                <div class="col-12 d-flex flex-wrap gap-2">
+                                    <button class="btn btn-primary" type="submit" <?= count($de_thi_tao_lai_hop_le) === 0 ? "disabled" : "" ?>>
+                                        <i class="bi bi-check2 me-1" aria-hidden="true"></i>Tạo kỳ thi lại
+                                    </button>
+                                    <a class="btn btn-outline-secondary" href="quan_ly_ky_thi.php">Hủy</a>
+                                </div>
+                            </div>
+                        </form>
+                    </section>
+                <?php else: ?>
                 <section class="panel" id="formKyThi" aria-labelledby="formTitle">
                     <h3 id="formTitle"><?= $che_do_sua ? "Cập nhật thông tin kỳ thi" : "Tạo kỳ thi mới" ?></h3>
                     <form class="exam-form" method="post" action="quan_ly_ky_thi.php<?= $che_do_sua ? "?sua=" . (int) $de_thi_dang_sua["id"] : "" ?>">
@@ -755,6 +1101,7 @@ $ten_trang_thai = [
                     </form>
                     <p class="small text-secondary mt-3 mb-0">Cấu trúc hiện tại hỗ trợ một lớp cho mỗi kỳ thi. Nếu cần gán nhiều lớp cho cùng một kỳ thi, cần thiết kế bảng liên kết riêng sau khi được xác nhận.</p>
                 </section>
+                <?php endif; ?>
 
                 <section aria-labelledby="examListTitle">
                     <div class="d-flex justify-content-between align-items-end gap-3 mb-3">
@@ -794,6 +1141,9 @@ $ten_trang_thai = [
                                                 </form>
                                             <?php else: ?>
                                                 <span class="small text-secondary">Không thể chỉnh sửa hoặc hủy khi đã có bài làm</span>
+                                            <?php endif; ?>
+                                            <?php if ($ky_thi["ky_thi_goc_id"] === null && $status === "da_ket_thuc" && (int) $ky_thi["du_dieu_kien_tao_thi_lai"] === 1): ?>
+                                                <a class="btn btn-outline-success" href="quan_ly_ky_thi.php?tao_thi_lai=<?= (int) $ky_thi["id"] ?>#formThiLai"><i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i>Tạo kỳ thi lại</a>
                                             <?php endif; ?>
                                         </div>
                                     </div>

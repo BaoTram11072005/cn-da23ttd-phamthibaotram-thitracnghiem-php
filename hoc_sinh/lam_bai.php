@@ -358,7 +358,7 @@ if ($method === "POST") {
         try {
             $conn->beginTransaction();
             $stmt = $conn->prepare(
-                "SELECT k.id, k.ngay_bat_dau, k.ngay_ket_thuc, d.thoi_gian,
+                "SELECT k.id, k.ky_thi_goc_id, k.ngay_bat_dau, k.ngay_ket_thuc, d.thoi_gian,
                         UNIX_TIMESTAMP(NOW()) AS thoi_gian_may_chu,
                         UNIX_TIMESTAMP(k.ngay_bat_dau) AS bat_dau_unix,
                         UNIX_TIMESTAMP(k.ngay_ket_thuc) AS ket_thuc_unix
@@ -447,6 +447,46 @@ if ($method === "POST") {
                     $conn->rollBack();
                     http_response_code(403);
                     exit("Kỳ thi đã kết thúc, không thể bắt đầu bài thi mới.");
+                }
+                if ($ky_thi_bat_dau["ky_thi_goc_id"] !== null) {
+                    $stmt = $conn->prepare(
+                        "SELECT ky_thi_goc.id
+                         FROM ky_thi AS ky_thi_lai
+                         INNER JOIN ky_thi AS ky_thi_goc
+                             ON ky_thi_goc.id = ky_thi_lai.ky_thi_goc_id
+                         INNER JOIN nguoi_dung AS hs
+                             ON hs.id = :hoc_sinh_id_eligibility
+                            AND hs.vai_tro = 'hocsinh'
+                            AND hs.lop_hoc_id = ky_thi_goc.lop_hoc_id
+                         LEFT JOIN bai_lam AS bl_goc
+                             ON bl_goc.ky_thi_id = ky_thi_goc.id
+                            AND bl_goc.hoc_sinh_id = hs.id
+                         WHERE ky_thi_lai.id = :ky_thi_lai_id_eligibility
+                           AND ky_thi_lai.ky_thi_goc_id IS NOT NULL
+                           AND ky_thi_lai.lop_hoc_id = ky_thi_goc.lop_hoc_id
+                           AND ky_thi_goc.ky_thi_goc_id IS NULL
+                           AND ky_thi_goc.ngay_ket_thuc <= NOW()
+                           AND (
+                               bl_goc.id IS NULL
+                               OR (
+                                   bl_goc.trang_thai IN ('da_nop', 'da_cham')
+                                   AND bl_goc.thoi_gian_nop IS NOT NULL
+                                   AND bl_goc.diem IS NOT NULL
+                                   AND bl_goc.diem >= 0
+                                   AND bl_goc.diem < 5
+                               )
+                           )
+                         FOR UPDATE"
+                    );
+                    $stmt->execute([
+                        "hoc_sinh_id_eligibility" => $id_hoc_sinh,
+                        "ky_thi_lai_id_eligibility" => $id_ky_thi
+                    ]);
+                    if (!$stmt->fetchColumn()) {
+                        $conn->rollBack();
+                        http_response_code(403);
+                        exit("Bạn không đủ điều kiện tham gia kỳ thi lại theo kết quả kỳ thi gốc.");
+                    }
                 }
                 $stmt = $conn->prepare(
                     "SELECT COUNT(*)
