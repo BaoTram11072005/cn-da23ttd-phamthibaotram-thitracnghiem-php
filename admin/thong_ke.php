@@ -117,6 +117,155 @@ $from_sql = "
     INNER JOIN nguoi_dung hs ON hs.id = bl.hoc_sinh_id AND hs.vai_tro = 'hocsinh'
 ";
 
+if (array_key_exists("detail", $_GET)) {
+    $respond_json = static function (array $payload, int $status = 200): void {
+        if (ob_get_level() > 0) {
+            ob_clean();
+        }
+        http_response_code($status);
+        header("Content-Type: application/json; charset=UTF-8");
+        header("Cache-Control: no-store");
+        header("X-Content-Type-Options: nosniff");
+        try {
+            echo json_encode(
+                $payload,
+                JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR
+            );
+        } catch (JsonException $e) {
+            error_log("Admin statistics detail JSON encoding error: " . $e->getMessage());
+            http_response_code(500);
+            echo '{"success":false,"message":"Không thể tạo phản hồi dữ liệu."}';
+        }
+    };
+
+    $detail_action = $_GET["detail"];
+    $detail_exam_raw = $_GET["ky_thi_id"] ?? null;
+    $detail_group = $_GET["nhom"] ?? null;
+    $detail_search_raw = $_GET["tu_khoa"] ?? "";
+    $detail_exam_id = is_string($detail_exam_raw)
+        ? filter_var($detail_exam_raw, FILTER_VALIDATE_INT, ["options" => ["min_range" => 1]])
+        : false;
+
+    if (
+        ($_SERVER["REQUEST_METHOD"] ?? "") !== "GET"
+        || !is_string($detail_action)
+        || $detail_action !== "students"
+        || $detail_exam_id === false
+        || !is_string($detail_group)
+        || !in_array($detail_group, ["dat", "chua_dat"], true)
+        || !is_string($detail_search_raw)
+    ) {
+        $respond_json(["success" => false, "message" => "Yêu cầu xem danh sách không hợp lệ."], 400);
+        exit;
+    }
+
+    $detail_search = trim($detail_search_raw);
+    if (mb_strlen($detail_search, "UTF-8") > 100) {
+        $respond_json(["success" => false, "message" => "Từ khóa tìm kiếm không được vượt quá 100 ký tự."], 400);
+        exit;
+    }
+
+    try {
+        $stmt = $conn->prepare(
+            "SELECT k.id AS ky_thi_id, k.ten_ky_thi,
+                    l.id AS lop_hoc_id, l.ten_lop, l.nam_hoc,
+                    m.id AS mon_hoc_id, m.ten_mon
+             FROM ky_thi k
+             INNER JOIN lop_hoc l ON l.id = k.lop_hoc_id
+             INNER JOIN de_thi d ON d.id = k.de_thi_id
+             INNER JOIN mon_hoc m ON m.id = d.mon_hoc_id
+             WHERE k.id = :ky_thi_id
+             LIMIT 1"
+        );
+        $stmt->execute(["ky_thi_id" => (int) $detail_exam_id]);
+        $exam = $stmt->fetch();
+        if (!$exam) {
+            $respond_json(["success" => false, "message" => "Không tìm thấy kỳ thi được yêu cầu."], 404);
+            exit;
+        }
+
+        $student_sql = "
+            SELECT hs.id, hs.ho_ten, hs.ten_dang_nhap,
+                   MAX(CASE
+                       WHEN bl.trang_thai IN ('da_nop', 'da_cham')
+                        AND bl.thoi_gian_nop IS NOT NULL
+                        AND bl.diem IS NOT NULL THEN bl.diem
+                   END) AS diem_cao_nhat,
+                   COUNT(bl.id) AS so_bai_lam
+            FROM ky_thi k
+            INNER JOIN lop_hoc l ON l.id = k.lop_hoc_id
+            INNER JOIN nguoi_dung hs
+                ON hs.lop_hoc_id = l.id
+               AND hs.vai_tro = 'hocsinh'
+            LEFT JOIN bai_lam bl
+                ON bl.ky_thi_id = k.id
+               AND bl.hoc_sinh_id = hs.id
+            WHERE k.id = :ky_thi_id
+        ";
+        $student_params = ["ky_thi_id" => (int) $detail_exam_id];
+        if ($detail_search !== "") {
+            $student_sql .= "
+                AND (hs.ho_ten LIKE :search_ho_ten
+                     OR hs.ten_dang_nhap LIKE :search_ten_dang_nhap)
+            ";
+            $search_like = "%" . $detail_search . "%";
+            $student_params["search_ho_ten"] = $search_like;
+            $student_params["search_ten_dang_nhap"] = $search_like;
+        }
+        $student_sql .= "
+            GROUP BY hs.id, hs.ho_ten, hs.ten_dang_nhap
+            ORDER BY hs.ho_ten, hs.id
+        ";
+
+        $stmt = $conn->prepare($student_sql);
+        $stmt->execute($student_params);
+        $students = [];
+        foreach ($stmt->fetchAll() as $row) {
+            $score = $row["diem_cao_nhat"] === null ? null : (float) $row["diem_cao_nhat"];
+            $passed = $score !== null && $score >= $nguong_dat;
+            if (($detail_group === "dat") !== $passed) {
+                continue;
+            }
+
+            if ($passed) {
+                $status = "Đạt";
+            } elseif ($score !== null) {
+                $status = "Không đạt";
+            } elseif ((int) $row["so_bai_lam"] === 0) {
+                $status = "Chưa tham gia";
+            } else {
+                $status = "—";
+            }
+
+            $students[] = [
+                "id" => (int) $row["id"],
+                "ho_ten" => (string) $row["ho_ten"],
+                "ten_dang_nhap" => (string) $row["ten_dang_nhap"],
+                "diem" => $score,
+                "trang_thai" => $status,
+            ];
+        }
+
+        $respond_json([
+            "success" => true,
+            "exam" => [
+                "ten_lop" => (string) $exam["ten_lop"],
+                "ten_mon" => (string) $exam["ten_mon"],
+                "ten_ky_thi" => (string) $exam["ten_ky_thi"],
+                "nam_hoc" => (string) $exam["nam_hoc"],
+            ],
+            "nhom" => $detail_group,
+            "so_hoc_sinh" => count($students),
+            "hoc_sinh" => $students,
+        ]);
+        exit;
+    } catch (PDOException $e) {
+        error_log("Admin statistics detail query error: " . $e->getMessage());
+        $respond_json(["success" => false, "message" => "Không thể tải danh sách học sinh lúc này."], 500);
+        exit;
+    }
+}
+
 try {
     $danh_sach_lop = $conn->query(
         "SELECT id, ten_lop, khoi_lop, nam_hoc
@@ -256,7 +405,15 @@ try {
     $stmt = $conn->prepare(
         "SELECT m.id AS mon_hoc_id, m.ten_mon,
                 COUNT(*) AS so_bai_co_diem, AVG(bl.diem) AS diem_trung_binh
-         " . $from_sql . "
+         FROM bai_lam bl
+         INNER JOIN ky_thi k ON k.id = bl.ky_thi_id
+         INNER JOIN de_thi d ON d.id = k.de_thi_id
+         INNER JOIN mon_hoc m ON m.id = d.mon_hoc_id
+         INNER JOIN lop_hoc l ON l.id = k.lop_hoc_id
+         INNER JOIN nguoi_dung hs
+             ON hs.id = bl.hoc_sinh_id
+            AND hs.vai_tro = 'hocsinh'
+            AND hs.lop_hoc_id = k.lop_hoc_id
          " . ($where ? "WHERE " . implode(" AND ", array_merge(
             $where,
             [
@@ -275,7 +432,7 @@ try {
 
     $stmt = $conn->prepare(
         "SELECT l.ten_lop, l.khoi_lop, l.nam_hoc,
-                m.ten_mon, k.ten_ky_thi,
+                m.ten_mon, k.id AS ky_thi_id, k.ten_ky_thi,
                 COUNT(DISTINCT CASE
                     WHEN bl.trang_thai IN ('da_nop', 'da_cham')
                      AND bl.thoi_gian_nop IS NOT NULL THEN bl.hoc_sinh_id
@@ -295,12 +452,21 @@ try {
                      AND bl.diem IS NOT NULL THEN bl.diem
                 END) AS diem_trung_binh,
                 COUNT(DISTINCT CASE
-                    WHEN kq.diem_cao_nhat >= :nguong_dat THEN bl.hoc_sinh_id
+                    WHEN kq.diem_cao_nhat >= :nguong_dat THEN hs.id
                 END) AS so_dat,
-                COUNT(DISTINCT CASE
-                    WHEN kq.diem_cao_nhat < :nguong_chua_dat THEN bl.hoc_sinh_id
+                COUNT(DISTINCT hs.id) - COUNT(DISTINCT CASE
+                    WHEN kq.diem_cao_nhat >= :nguong_dat_chua_dat THEN hs.id
                 END) AS so_chua_dat
-         " . $from_sql . "
+         FROM ky_thi k
+         INNER JOIN de_thi d ON d.id = k.de_thi_id
+         INNER JOIN mon_hoc m ON m.id = d.mon_hoc_id
+         INNER JOIN lop_hoc l ON l.id = k.lop_hoc_id
+         LEFT JOIN nguoi_dung hs
+             ON hs.lop_hoc_id = l.id
+            AND hs.vai_tro = 'hocsinh'
+         LEFT JOIN bai_lam bl
+             ON bl.ky_thi_id = k.id
+            AND bl.hoc_sinh_id = hs.id
          LEFT JOIN (
              SELECT ky_thi_id, hoc_sinh_id, MAX(diem) AS diem_cao_nhat
              FROM bai_lam
@@ -308,7 +474,7 @@ try {
                AND thoi_gian_nop IS NOT NULL
                AND diem IS NOT NULL
              GROUP BY ky_thi_id, hoc_sinh_id
-         ) AS kq ON kq.ky_thi_id = k.id AND kq.hoc_sinh_id = bl.hoc_sinh_id
+         ) AS kq ON kq.ky_thi_id = k.id AND kq.hoc_sinh_id = hs.id
          " . $where_sql . "
          GROUP BY l.id, l.ten_lop, l.khoi_lop, l.nam_hoc,
                   m.id, m.ten_mon, k.id, k.ten_ky_thi
@@ -316,7 +482,7 @@ try {
     );
     $stmt->execute([
         "nguong_dat" => $nguong_dat,
-        "nguong_chua_dat" => $nguong_dat,
+        "nguong_dat_chua_dat" => $nguong_dat,
     ] + $params);
     $bang_theo_nhom = $stmt->fetchAll();
 
@@ -788,8 +954,22 @@ try {
                                         <td class="text-end"><?= number_format((int) $row["so_hoc_sinh"], 0, ",", ".") ?></td>
                                         <td class="text-end"><?= number_format((int) $row["so_bai_nop"], 0, ",", ".") ?><small class="d-block text-secondary"><?= number_format((int) $row["so_bai_co_diem"], 0, ",", ".") ?> đã chấm</small></td>
                                         <td class="text-end fw-semibold"><?= $row["diem_trung_binh"] === null ? "—" : number_format((float) $row["diem_trung_binh"], 2, ",", ".") ?></td>
-                                        <td class="text-end text-success fw-semibold"><?= number_format((int) $row["so_dat"], 0, ",", ".") ?></td>
-                                        <td class="text-end text-danger fw-semibold"><?= number_format((int) $row["so_chua_dat"], 0, ",", ".") ?></td>
+                                        <td class="text-end">
+                                            <button type="button" class="btn btn-link p-0 text-success fw-semibold text-decoration-none"
+                                                    data-bs-toggle="modal" data-bs-target="#modalDanhSachKetQua"
+                                                    data-ky-thi-id="<?= (int) $row["ky_thi_id"] ?>" data-nhom="dat"
+                                                    aria-label="Xem danh sách học sinh đạt">
+                                                <?= number_format((int) $row["so_dat"], 0, ",", ".") ?>
+                                            </button>
+                                        </td>
+                                        <td class="text-end">
+                                            <button type="button" class="btn btn-link p-0 text-danger fw-semibold text-decoration-none"
+                                                    data-bs-toggle="modal" data-bs-target="#modalDanhSachKetQua"
+                                                    data-ky-thi-id="<?= (int) $row["ky_thi_id"] ?>" data-nhom="chua_dat"
+                                                    aria-label="Xem danh sách học sinh chưa đạt">
+                                                <?= number_format((int) $row["so_chua_dat"], 0, ",", ".") ?>
+                                            </button>
+                                        </td>
                                     </tr>
                                 <?php endforeach; ?>
                             </tbody>
@@ -797,6 +977,50 @@ try {
                     </div>
                 <?php endif; ?>
             </section>
+            <div class="modal fade" id="modalDanhSachKetQua" tabindex="-1" aria-labelledby="modalDanhSachKetQuaTitle" aria-hidden="true">
+                <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+                    <div class="modal-content">
+                        <div class="modal-header bg-light">
+                            <h2 class="modal-title h6 fw-bold mb-0 text-navy" id="modalDanhSachKetQuaTitle">DANH SÁCH HỌC SINH</h2>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Đóng"></button>
+                        </div>
+                        <div class="modal-body">
+                            <dl class="row small mb-3">
+                                <dt class="col-sm-3">Lớp</dt><dd class="col-sm-9 mb-1" id="chiTietTenLop">—</dd>
+                                <dt class="col-sm-3">Môn học</dt><dd class="col-sm-9 mb-1" id="chiTietTenMon">—</dd>
+                                <dt class="col-sm-3">Kỳ thi</dt><dd class="col-sm-9 mb-1" id="chiTietTenKyThi">—</dd>
+                                <dt class="col-sm-3">Năm học</dt><dd class="col-sm-9 mb-0" id="chiTietNamHoc">—</dd>
+                            </dl>
+                            <div class="d-flex flex-column flex-sm-row justify-content-between gap-2 mb-3">
+                                <div class="btn-group btn-group-sm" role="group" aria-label="Chọn nhóm kết quả">
+                                    <button type="button" class="btn btn-outline-success" data-nhom="dat" aria-pressed="false">Đạt</button>
+                                    <button type="button" class="btn btn-outline-danger" data-nhom="chua_dat" aria-pressed="false">Chưa đạt</button>
+                                </div>
+                                <div class="flex-grow-1" style="max-width: 360px;">
+                                    <label class="visually-hidden" for="timHocSinhKetQua">Tìm học sinh</label>
+                                    <input type="search" class="form-control form-control-sm" id="timHocSinhKetQua"
+                                           maxlength="100" placeholder="Tìm theo họ tên hoặc tên đăng nhập">
+                                </div>
+                            </div>
+                            <div id="loiDanhSachKetQua" class="alert alert-danger small d-none" role="alert"></div>
+                            <div class="table-responsive">
+                                <table class="table table-sm table-hover align-middle mb-0">
+                                    <thead class="table-light">
+                                        <tr><th class="text-end">STT</th><th>Họ tên</th><th>Tên đăng nhập</th><th class="text-end">Điểm</th><th>Trạng thái</th></tr>
+                                    </thead>
+                                    <tbody id="danhSachHocSinhKetQua">
+                                        <tr><td colspan="5" class="text-center text-secondary py-4">Đang tải danh sách...</td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                        <div class="modal-footer bg-light justify-content-between">
+                            <span class="small text-secondary" aria-live="polite">Số học sinh: <strong id="soHocSinhKetQua">0</strong></span>
+                            <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Đóng</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
         <?php endif; ?>
     </main>
 
@@ -816,6 +1040,175 @@ try {
     </footer>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        (() => {
+            const modal = document.getElementById("modalDanhSachKetQua");
+            if (!modal) {
+                return;
+            }
+
+            const tbody = document.getElementById("danhSachHocSinhKetQua");
+            const count = document.getElementById("soHocSinhKetQua");
+            const errorBox = document.getElementById("loiDanhSachKetQua");
+            const searchInput = document.getElementById("timHocSinhKetQua");
+            const detailTitle = document.getElementById("modalDanhSachKetQuaTitle");
+            const groupButtons = modal.querySelectorAll(".btn-group [data-nhom]");
+            let examId = null;
+            let group = "dat";
+            let searchTimer = null;
+            let requestNumber = 0;
+
+            const showTableMessage = (message) => {
+                tbody.replaceChildren();
+                const row = document.createElement("tr");
+                const cell = document.createElement("td");
+                cell.colSpan = 5;
+                cell.className = "text-center text-secondary py-4";
+                cell.textContent = message;
+                row.appendChild(cell);
+                tbody.appendChild(row);
+            };
+
+            const updateGroupButtons = () => {
+                groupButtons.forEach((button) => {
+                    const active = button.dataset.nhom === group;
+                    const successGroup = button.dataset.nhom === "dat";
+                    button.classList.toggle("btn-success", active && successGroup);
+                    button.classList.toggle("btn-outline-success", !active && successGroup);
+                    button.classList.toggle("btn-danger", active && !successGroup);
+                    button.classList.toggle("btn-outline-danger", !active && !successGroup);
+                    button.setAttribute("aria-pressed", active ? "true" : "false");
+                });
+            };
+
+            const renderStudents = (students) => {
+                tbody.replaceChildren();
+                if (students.length === 0) {
+                    showTableMessage("Không có học sinh phù hợp.");
+                    return;
+                }
+
+                students.forEach((student, index) => {
+                    const row = document.createElement("tr");
+                    const values = [
+                        { value: String(index + 1), className: "text-end text-secondary" },
+                        { value: student.ho_ten },
+                        { value: student.ten_dang_nhap, className: "text-secondary" },
+                        {
+                            value: student.diem === null
+                                ? "—"
+                                : Number(student.diem).toLocaleString("vi-VN", {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2
+                                }),
+                            className: "text-end fw-semibold"
+                        },
+                        { value: student.trang_thai }
+                    ];
+                    values.forEach((item, valueIndex) => {
+                        const cell = document.createElement("td");
+                        cell.textContent = item.value;
+                        if (item.className) {
+                            cell.className = item.className;
+                        }
+                        if (valueIndex === 4) {
+                            const badge = document.createElement("span");
+                            badge.className = student.trang_thai === "Đạt"
+                                ? "badge text-bg-success"
+                                : student.trang_thai === "Không đạt"
+                                    ? "badge text-bg-danger"
+                                    : student.trang_thai === "Chưa tham gia"
+                                        ? "badge text-bg-secondary"
+                                        : "text-secondary";
+                            badge.textContent = student.trang_thai;
+                            cell.replaceChildren(badge);
+                        }
+                        row.appendChild(cell);
+                    });
+                    tbody.appendChild(row);
+                });
+            };
+
+            const loadStudents = async () => {
+                if (!examId) {
+                    return;
+                }
+                const thisRequest = ++requestNumber;
+                errorBox.classList.add("d-none");
+                errorBox.textContent = "";
+                count.textContent = "0";
+                showTableMessage("Đang tải danh sách...");
+
+                const query = new URLSearchParams({
+                    detail: "students",
+                    ky_thi_id: examId,
+                    nhom: group,
+                    tu_khoa: searchInput.value.trim()
+                });
+                try {
+                    const response = await fetch(window.location.pathname + "?" + query.toString(), {
+                        headers: { "Accept": "application/json" },
+                        credentials: "same-origin"
+                    });
+                    let result;
+                    try {
+                        result = await response.json();
+                    } catch (error) {
+                        throw new Error("Máy chủ trả về dữ liệu không hợp lệ.");
+                    }
+                    if (!response.ok || !result.success) {
+                        throw new Error(result.message || "Không thể tải danh sách học sinh.");
+                    }
+                    if (thisRequest !== requestNumber) {
+                        return;
+                    }
+
+                    document.getElementById("chiTietTenLop").textContent = result.exam.ten_lop;
+                    document.getElementById("chiTietTenMon").textContent = result.exam.ten_mon;
+                    document.getElementById("chiTietTenKyThi").textContent = result.exam.ten_ky_thi;
+                    document.getElementById("chiTietNamHoc").textContent = result.exam.nam_hoc;
+                    detailTitle.textContent = group === "dat"
+                        ? "DANH SÁCH HỌC SINH ĐẠT"
+                        : "DANH SÁCH HỌC SINH CHƯA ĐẠT";
+                    count.textContent = Number(result.so_hoc_sinh).toLocaleString("vi-VN");
+                    renderStudents(result.hoc_sinh);
+                } catch (error) {
+                    if (thisRequest !== requestNumber) {
+                        return;
+                    }
+                    errorBox.textContent = error instanceof Error
+                        ? error.message
+                        : "Không thể tải danh sách học sinh.";
+                    errorBox.classList.remove("d-none");
+                    showTableMessage("Không thể tải danh sách.");
+                }
+            };
+
+            document.querySelectorAll('[data-bs-target="#modalDanhSachKetQua"][data-ky-thi-id]').forEach((button) => {
+                button.addEventListener("click", () => {
+                    examId = button.dataset.kyThiId;
+                    group = button.dataset.nhom === "chua_dat" ? "chua_dat" : "dat";
+                    searchInput.value = "";
+                    updateGroupButtons();
+                    loadStudents();
+                });
+            });
+
+            groupButtons.forEach((button) => {
+                button.addEventListener("click", () => {
+                    group = button.dataset.nhom === "chua_dat" ? "chua_dat" : "dat";
+                    updateGroupButtons();
+                    loadStudents();
+                });
+            });
+
+            searchInput.addEventListener("input", () => {
+                window.clearTimeout(searchTimer);
+                requestNumber += 1;
+                searchTimer = window.setTimeout(loadStudents, 250);
+            });
+        })();
+    </script>
     <?php if (!$loi_tai_du_lieu && $thong_ke["so_bai_co_diem"] > 0): ?>
         <script>
             const scoreData = <?= $chart_phan_bo ?>;
